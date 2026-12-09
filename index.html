@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>INDAH Scan</title>
+<link rel="icon" href="data:,">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"></script>
+<style>
+  :root { --gold:#B88F33; --ink:#222; --line:#e3ddd0; --cream:#faf6ec; --red:#b3261e; --green:#2e7d32; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Arial, Helvetica, sans-serif; color:var(--ink); background:#fff; font-size:16px; }
+  header { background:var(--gold); color:#fff; padding:12px 16px; font-weight:bold; font-size:18px; letter-spacing:.5px; }
+  header small { display:block; font-weight:normal; font-size:12px; opacity:.9; }
+  main { padding:12px 14px 120px; max-width:560px; margin:0 auto; }
+  label { display:block; font-size:13px; color:#555; margin:12px 0 4px; }
+  select, input[type=text], input[type=password] { width:100%; padding:11px 10px; font-size:16px; border:1px solid #ccc; border-radius:8px; background:#fff; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  button { padding:12px 10px; font-size:16px; border-radius:8px; border:1px solid var(--gold); background:#fff; color:var(--gold); font-weight:bold; }
+  button.primary { background:var(--gold); color:#fff; }
+  button:disabled { opacity:.45; }
+  .card { border:1px solid var(--line); background:var(--cream); border-radius:10px; padding:10px 12px; margin-top:12px; font-size:14px; }
+  .fixed { padding:11px 10px; border:1px dashed var(--gold); border-radius:8px; background:var(--cream); font-weight:bold; }
+  ul { list-style:none; padding:0; margin:8px 0 0; }
+  li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  li b { font-size:15px; }
+  li .sub { color:#666; font-size:12px; }
+  li.bad b { color:var(--red); }
+  li button { padding:4px 10px; font-size:13px; border-color:#ccc; color:#777; }
+  .msg { margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; white-space:pre-wrap; }
+  .ok { background:#e8f5e9; color:var(--green); } .err { background:#fdecea; color:var(--red); }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); padding:10px 14px; }
+  .bar .inner { max-width:560px; margin:0 auto; display:flex; gap:10px; align-items:center; }
+  .count { font-weight:bold; color:var(--gold); min-width:90px; }
+  .hidden { display:none; }
+  .req { color:var(--red); }
+  #reader { width:100%; margin-top:10px; border-radius:10px; overflow:hidden; }
+  #reader video { border-radius:10px; }
+  .big { width:100%; padding:16px; font-size:18px; }
+  .tabs { display:flex; gap:8px; margin-bottom:6px; }
+  .tabs button { flex:1; padding:9px; }
+  .tabs button.on { background:var(--gold); color:#fff; }
+  .loc { border:1px solid var(--line); border-radius:10px; margin-top:12px; overflow:hidden; }
+  .loc h3 { margin:0; padding:10px 12px; background:var(--cream); font-size:15px; display:flex; justify-content:space-between; }
+  details { border-top:1px solid var(--line); padding:8px 12px; font-size:14px; }
+  summary { font-weight:bold; cursor:pointer; }
+  details.prob summary { color:var(--red); }
+  .itm { padding:5px 0; border-bottom:1px dotted var(--line); font-size:13px; }
+  .itm:last-child { border-bottom:0; }
+  .itm .why { color:var(--red); }
+</style>
+</head>
+<body>
+<header>INDAH Scan<small id="sub">Barcode stock tracking (pilot)</small></header>
+<main>
+  <!-- Sign in -->
+  <section id="login">
+    <label>Your name</label>
+    <input id="name" type="text" placeholder="e.g. Nyoman">
+    <label>Team PIN</label>
+    <input id="pin" type="password" placeholder="Team PIN">
+    <div style="margin-top:14px"><button class="primary" style="width:100%" onclick="signIn()">Start</button></div>
+    <div id="loginMsg"></div>
+  </section>
+
+  <!-- Scanner -->
+  <section id="app" class="hidden">
+    <div style="font-size:13px;color:#666">Signed in as <b id="who"></b> · <span id="team"></span> · <a href="#" onclick="signOut();return false">change</a></div>
+    <div class="tabs" style="margin-top:10px">
+      <button id="tabScan" class="on" onclick="tab('scan')">Scan</button>
+      <button id="tabStock" onclick="tab('stock')">My stock</button>
+    </div>
+    <div id="stockView" class="hidden">
+      <button style="width:100%" onclick="loadStock()">Refresh</button>
+      <div id="stock"></div>
+    </div>
+    <div id="scanView">
+
+    <label>1. What are you doing?</label>
+    <select id="action" onchange="actionChanged()"></select>
+
+    <label id="destLabel">2. Pieces go to</label>
+    <div id="destFixed" class="fixed hidden"></div>
+    <select id="dest" class="hidden"></select>
+
+    <div id="reasonBox" class="hidden">
+      <label>Reason <span id="reasonReq" class="req">(required)</span></label>
+      <select id="reason"></select>
+      <label>Details (optional)</label>
+      <input id="detail" type="text" placeholder="e.g. stone loose on left side">
+    </div>
+
+    <label>3. Scan stickers</label>
+    <button id="camBtn" class="primary big" onclick="toggleCamera()">Start scanning</button>
+    <div id="reader"></div>
+    <div class="card" style="font-size:13px">Point the camera at one sticker at a time, about 10 cm away. Each new piece beeps and is added below. Scan all pieces, then tap <b>Save</b> once.</div>
+    <label>Or type a number / use a Bluetooth scanner</label>
+    <div class="row">
+      <input id="manual" type="text" placeholder="IND-000031 or 31" onkeydown="if(event.key==='Enter'){addManual();}">
+      <button style="flex:0 0 80px" onclick="addManual()">Add</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="document.getElementById('photo').click()">Take photo instead</button>
+    </div>
+    <input id="photo" type="file" accept="image/*" capture="environment" class="hidden" onchange="scanPhoto(this)">
+
+    <div class="card">
+      <b>Scanned pieces</b>
+      <ul id="list"></ul>
+    </div>
+    <label>Note (optional)</label>
+    <input id="note" type="text" placeholder="e.g. box 1 of 2, DHL 1234567890">
+    <div id="msg"></div>
+    </div>
+  </section>
+</main>
+
+<div id="bar" class="bar hidden">
+  <div class="inner">
+    <span class="count" id="count">0 pieces</span>
+    <button class="primary" style="flex:1" id="saveBtn" onclick="save()" disabled>Save</button>
+    <button onclick="clearList()">Clear</button>
+  </div>
+</div>
+
+<script>
+let PIN = '', NAME = '', LINK_ID = '', ACTIONS = [], scanner = null, camOn = false;
+const API = "https://script.google.com/macros/s/AKfycbxf4vNZ6ZL0qNaudZ2Pjogu1qY3UgPd2PoJp3Vx_5kaU-vnF5-pfcUykoaUPdTALZmG/exec";
+// Calls the INDAH Scan Apps Script (same sheet, same PINs)
+function call(fn, extra) {
+  return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                      body: JSON.stringify(Object.assign({ fn: fn, pin: PIN }, extra || {})) })
+    .then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); return j.result; });
+}
+const items = new Map();   // id -> info
+
+function store(k, v) { try { v === undefined ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function show(el, text, cls) { el.innerHTML = text ? '<div class="msg ' + cls + '">' + esc(text) + '</div>' : ''; }
+function opts(list, blank) { return (blank ? '<option value="">' + blank + '</option>' : '') + list.map(x => '<option>' + esc(x) + '</option>').join(''); }
+
+function beep(ok) {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)();
+    const o = a.createOscillator(); o.frequency.value = ok ? 880 : 220;
+    o.connect(a.destination); o.start(); setTimeout(() => { o.stop(); a.close(); }, ok ? 120 : 350);
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(ok ? 60 : [80, 60, 80]);
+}
+
+function signIn() {
+  NAME = $('name').value.trim(); PIN = $('pin').value.trim();
+  if (!NAME) { show($('loginMsg'), 'Please enter your name.', 'err'); return; }
+  show($('loginMsg'), 'Checking…', 'ok');
+  call('setup').then(setup => {
+    store('indah_name', NAME); store('indah_pin', PIN);
+    ACTIONS = setup.actions;
+    $('action').innerHTML = ACTIONS.map(a => '<option value="' + a.key + '">' + esc(a.label) + '</option>').join('');
+    const la = load('indah_action');
+    if (la && ACTIONS.some(a => a.key === la)) $('action').value = la;
+    actionChanged(true);
+    $('who').textContent = NAME; $('team').textContent = setup.roleName; $('sub').textContent = setup.roleName;
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden'); $('bar').classList.remove('hidden');
+    show($('loginMsg'), '', '');
+    let pend = []; try { pend = JSON.parse(load('indah_pending') || '[]'); } catch (e) {}
+    pend.forEach(id => { if (!items.has(id)) addId(id, true); });
+    if (LINK_ID && !items.has(normId(LINK_ID))) addId(LINK_ID); else if (LINK_ID) show($('msg'), normId(LINK_ID) + ' is already in the list.', 'ok');
+    LINK_ID = '';
+  }).catch(e => show($('loginMsg'), e.message === 'Failed to fetch' ? 'No internet connection. Try again.' : e.message, 'err'));
+}
+function signOut() { store('indah_pin'); location.href = location.pathname; }
+
+// Live camera: keeps scanning until stopped
+function onScan(text) { addId(text, false, true); }
+function toggleCamera() {
+  if (camOn) { scanner.stop().then(() => { camOn = false; $('camBtn').textContent = 'Start scanning'; }).catch(() => {}); return; }
+  scanner = scanner || new Html5Qrcode('reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+                                                   experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+  const box = (w, h) => { const s = Math.floor(Math.min(w, h) * 0.8); return { width: s, height: s }; };
+  scanner.start({ facingMode: 'environment' }, { fps: 12, qrbox: box,
+      videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }, onScan, () => {})
+    .then(() => { camOn = true; $('camBtn').textContent = 'Stop scanning'; })
+    .catch(e => show($('msg'), 'Camera could not start (' + e + '). Allow camera access for this page in the browser settings.', 'err'));
+}
+function stopCamera() { if (camOn) toggleCamera(); }
+
+function tab(t) {
+  const s = t === 'stock';
+  $('stockView').classList.toggle('hidden', !s); $('scanView').classList.toggle('hidden', s);
+  $('bar').classList.toggle('hidden', s);
+  $('tabStock').classList.toggle('on', s); $('tabScan').classList.toggle('on', !s);
+  if (s) { stopCamera(); loadStock(); }
+}
+
+function loadStock() {
+  $('stock').innerHTML = '<div class="msg ok">Loading…</div>';
+  call('stock').then(d => {
+    if (!d.locations.length) { $('stock').innerHTML = '<div class="msg ok">No stock at your locations yet.</div>'; return; }
+    $('stock').innerHTML = d.locations.map(L => '<div class="loc"><h3><span>' + esc(L.location) + '</span><span>' + L.total + ' pcs</span></h3>' +
+      L.statuses.map(S => '<details' + (S.problem ? ' class="prob" open' : '') + '><summary>' + esc(S.status) + ' – ' + S.count + '</summary>' +
+        (S.problem
+          ? S.items.map(i => '<div class="itm"><b>' + esc(i.id) + '</b> ' + esc(i.sku + ' ' + i.colour + ' · ' + i.design) +
+              (i.reason ? '<br><span class="why">' + esc(i.reason) + '</span>' : '') + (i.when ? ' <span style="color:#888">· ' + esc(i.when) + '</span>' : '') + '</div>').join('')
+          : S.groups.map(g => '<div class="itm"><b>' + esc(g.key) + '</b> · ' + esc(g.design) + ' × ' + g.ids.length +
+              '<br><span style="color:#888">' + esc(g.ids.join(', ')) + '</span></div>').join('')) +
+        '</details>').join('') + '</div>').join('');
+  }).catch(e => { $('stock').innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
+}
+
+function current() { return ACTIONS.find(a => a.key === $('action').value) || ACTIONS[0]; }
+
+function actionChanged(restoring) {
+  const a = current(); if (!a) return;
+  store('indah_action', a.key);
+  if (a.dest.length) {
+    $('destFixed').classList.add('hidden'); $('dest').classList.remove('hidden');
+    $('dest').innerHTML = opts(a.dest, '— choose —');
+    const ld = load('indah_dest_' + a.key); if (ld && a.dest.indexOf(ld) >= 0) $('dest').value = ld;
+  } else {
+    $('dest').classList.add('hidden'); $('destFixed').classList.remove('hidden');
+    $('destFixed').textContent = a.to;
+  }
+  if (a.reasons.length) {
+    $('reasonBox').classList.remove('hidden');
+    $('reason').innerHTML = opts(a.reasons, a.reasonRequired ? '— choose a reason —' : '— no reason —');
+    $('reasonReq').classList.toggle('hidden', !a.reasonRequired);
+  } else { $('reasonBox').classList.add('hidden'); $('reason').innerHTML = ''; }
+  if (!restoring) show($('msg'), '', '');
+}
+document.addEventListener('change', e => { if (e.target.id === 'dest') store('indah_dest_' + $('action').value, e.target.value); });
+
+function normId(s) {
+  s = String(s || '').trim();
+  const q = s.match(/[?&]id=([^&#\s]+)/i);   // a scanned link: ...exec?id=IND-000031
+  if (q) s = decodeURIComponent(q[1]);
+  s = s.toUpperCase();
+  const m = s.match(/^(?:IND-?\s*)?(\d{1,6})$/);
+  return m ? 'IND-' + ('000000' + m[1]).slice(-6) : s;
+}
+
+function addId(raw, quiet, fromCam) {
+  const id = normId(raw);
+  if (!id) return;
+  if (items.has(id)) { if (!fromCam) { beep(false); show($('msg'), id + ' is already in the list.', 'err'); } return; }
+  items.set(id, { id: id, loading: true });
+  render();
+  call('lookup', { id: id }).then(info => {
+    items.set(id, info); if (!quiet) beep(info.found); render();
+    show($('msg'), info.found ? '' : id + ' is not in the Register. Check the sticker.', info.found ? '' : 'err');
+  }).catch(e => { items.set(id, { id: id, found: false, error: e.message }); beep(false); render(); });
+}
+
+function addManual() { const v = $('manual').value; $('manual').value = ''; addId(v); $('manual').focus(); }
+
+function render() {
+  const arr = [...items.values()];
+  $('list').innerHTML = arr.slice().reverse().map(i => {
+    let sub = i.loading ? 'looking up…' : !i.found ? (i.error || 'Not in Register')
+      : esc(i.sku + ' ' + i.colour + ' · ' + i.design) + '<br>' +
+        (i.hidden ? 'not at your location' : 'now: ' + esc(i.location + ' (' + i.status + ')'));
+    return '<li class="' + (i.found || i.loading ? '' : 'bad') + '"><div><b>' + esc(i.id) + '</b><div class="sub">' + sub +
+      '</div></div><button onclick="removeId(\'' + esc(i.id) + '\')">✕</button></li>';
+  }).join('');
+  store('indah_pending', JSON.stringify(arr.map(i => i.id)));
+  $('count').textContent = arr.length + (arr.length === 1 ? ' piece' : ' pieces');
+  $('saveBtn').disabled = !arr.length;
+}
+function removeId(id) { items.delete(id); render(); }
+function clearList() { items.clear(); render(); show($('msg'), '', ''); }
+
+// Read QR codes from a photo at full size (the phone's own reader first, then jsQR at several sizes)
+async function decodePhoto(file) {
+  const bmp = await createImageBitmap(file);
+  if ('BarcodeDetector' in window) {
+    try {
+      const found = await new BarcodeDetector({ formats: ['qr_code'] }).detect(bmp);
+      if (found.length) return found.map(f => f.rawValue);
+    } catch (e) {}
+  }
+  if (window.jsQR) {
+    for (const side of [1200, 1800, 900, 2600]) {
+      const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, c.width, c.height);
+      const r = jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+      if (r && r.data) return [r.data];
+    }
+  }
+  return [];
+}
+
+function scanPhoto(input) {
+  const f = input.files && input.files[0]; input.value = '';
+  if (!f) return;
+  show($('msg'), 'Reading photo…', 'ok');
+  decodePhoto(f).then(codes => {
+    if (!codes.length) { beep(false); show($('msg'), 'No QR code found in the photo. Use the camera app or Google Lens instead.', 'err'); return; }
+    show($('msg'), '', '');
+    codes.forEach(c => addId(c));
+  }).catch(e => { beep(false); show($('msg'), 'Could not read the photo (' + e + ').', 'err'); });
+}
+
+function save() {
+  const a = current();
+  const dest = a.dest.length ? $('dest').value : a.to;
+  if (!dest) { show($('msg'), 'Choose where the pieces go first.', 'err'); return; }
+  const reason = a.reasons.length ? $('reason').value : '';
+  if (a.reasonRequired && !reason) { show($('msg'), 'Choose a reason first.', 'err'); return; }
+  const hidden = [...items.values()].filter(i => i.hidden).length;
+  const ids = [...items.values()].filter(i => !i.loading).map(i => i.id);
+  $('saveBtn').disabled = true; show($('msg'), 'Saving ' + ids.length + '…', 'ok');
+  call('save', { data: { action: a.key, dest: dest, reason: reason, detail: $('detail').value.trim(),
+                         by: NAME, note: $('note').value, ids: ids } }).then(r => {
+    let t = 'Saved ' + r.saved + ' piece(s) → ' + r.to + ' (' + r.status + ') at ' + r.when + '.';
+    if (hidden) t += '\n' + hidden + ' of them were not at your location before.';
+    if (r.unknown.length) t += '\nNot saved (unknown): ' + r.unknown.join(', ');
+    if (r.notScanned && r.notScanned.length) t += '\n\nExpected here but NOT scanned (' + r.notScanned.length + '):\n' + r.notScanned.join('\n');
+    items.clear(); render(); $('note').value = ''; $('detail').value = '';
+    show($('msg'), t, r.unknown.length ? 'err' : 'ok');
+  }).catch(e => { $('saveBtn').disabled = false; show($('msg'), e.message, 'err'); });
+}
+
+// read ?id= from the link, then auto sign-in on this phone
+function start() {
+  const n = load('indah_name'), p = load('indah_pin');
+  if (n) $('name').value = n;
+  if (n && p) { $('pin').value = p; signIn(); }
+}
+LINK_ID = new URLSearchParams(location.search).get('id') || '';
+start();
+</script>
+</body>
+</html>
