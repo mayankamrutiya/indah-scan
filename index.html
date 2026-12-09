@@ -28,6 +28,7 @@
   li b { font-size:15px; }
   li .sub { color:#666; font-size:12px; }
   li.bad b { color:var(--red); }
+  li .why { color:var(--red); font-weight:bold; }
   li button { padding:4px 10px; font-size:13px; border-color:#ccc; color:#777; }
   .msg { margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; white-space:pre-wrap; }
   .ok { background:#e8f5e9; color:var(--green); } .err { background:#fdecea; color:var(--red); }
@@ -108,6 +109,7 @@
 
     <div class="card">
       <b>Scanned pieces</b>
+      <button id="rmBad" class="hidden" style="float:right;padding:4px 10px;font-size:13px;border-color:var(--red);color:var(--red)" onclick="removeBlocked()">Remove red pieces</button>
       <ul id="list"></ul>
     </div>
     <label>Note (optional)</label>
@@ -229,9 +231,9 @@ function actionChanged(restoring) {
     $('reason').innerHTML = opts(a.reasons, a.reasonRequired ? '— choose a reason —' : '— no reason —');
     $('reasonReq').classList.toggle('hidden', !a.reasonRequired);
   } else { $('reasonBox').classList.add('hidden'); $('reason').innerHTML = ''; }
-  if (!restoring) show($('msg'), '', '');
+  if (!restoring) { show($('msg'), '', ''); recheck(); }
 }
-document.addEventListener('change', e => { if (e.target.id === 'dest') store('indah_dest_' + $('action').value, e.target.value); });
+document.addEventListener('change', e => { if (e.target.id === 'dest') { store('indah_dest_' + $('action').value, e.target.value); recheck(); } });
 
 function normId(s) {
   s = String(s || '').trim();
@@ -248,11 +250,25 @@ function addId(raw, quiet, fromCam) {
   if (items.has(id)) { if (!fromCam) { beep(false); show($('msg'), id + ' is already in the list.', 'err'); } return; }
   items.set(id, { id: id, loading: true });
   render();
-  call('lookup', { id: id }).then(info => {
-    items.set(id, info); if (!quiet) beep(info.found); render();
-    show($('msg'), info.found ? '' : id + ' is not in the Register. Check the sticker.', info.found ? '' : 'err');
-  }).catch(e => { items.set(id, { id: id, found: false, error: e.message }); beep(false); render(); });
+  lookupOne(id, quiet);
 }
+function lookupOne(id, quiet) {
+  call('lookup', { id: id, action: $('action').value, dest: curDest() }).then(info => gotInfo(id, info, quiet))
+    .catch(e => { items.set(id, { id: id, found: false, error: e.message }); beep(false); render(); });
+}
+
+function curDest() { const a = current(); return a && a.dest.length ? $('dest').value : (a ? a.to : ''); }
+function gotInfo(id, info, quiet) {
+  if (!items.has(id)) return;                       // removed while looking up
+  items.set(id, info);
+  const ok = info.found && !info.blocked;
+  if (!quiet) beep(ok);
+  render();
+  if (!quiet) show($('msg'), !info.found ? id + ' is not in the Register. Check the sticker.' : info.blocked ? id + ': ' + info.blocked : '', ok ? '' : 'err');
+}
+// The order rules depend on the step (and destination), so re-check the list when either changes
+function recheck() { [...items.keys()].forEach(id => lookupOne(id, true)); }
+function removeBlocked() { [...items.values()].filter(i => !i.loading && (!i.found || i.blocked)).forEach(i => items.delete(i.id)); render(); show($('msg'), '', ''); }
 
 function addManual() { const v = $('manual').value; $('manual').value = ''; addId(v); $('manual').focus(); }
 
@@ -261,13 +277,15 @@ function render() {
   $('list').innerHTML = arr.slice().reverse().map(i => {
     let sub = i.loading ? 'looking up…' : !i.found ? (i.error || 'Not in Register')
       : esc(i.sku + ' ' + i.colour + ' · ' + i.design) + '<br>' +
-        (i.hidden ? 'not at your location' : 'now: ' + esc(i.location + ' (' + i.status + ')'));
-    return '<li class="' + (i.found || i.loading ? '' : 'bad') + '"><div><b>' + esc(i.id) + '</b><div class="sub">' + sub +
+        (i.hidden ? 'not at your location' : 'now: ' + esc(i.location + ' (' + i.status + ')')) +
+        (i.blocked ? '<br><span class="why">' + esc(i.blocked) + '</span>' : '');
+    return '<li class="' + (i.loading || (i.found && !i.blocked) ? '' : 'bad') + '"><div><b>' + esc(i.id) + '</b><div class="sub">' + sub +
       '</div></div><button onclick="removeId(\'' + esc(i.id) + '\')">✕</button></li>';
   }).join('');
   store('indah_pending', JSON.stringify(arr.map(i => i.id)));
   $('count').textContent = arr.length + (arr.length === 1 ? ' piece' : ' pieces');
   $('saveBtn').disabled = !arr.length;
+  $('rmBad').classList.toggle('hidden', !arr.some(i => !i.loading && (!i.found || i.blocked)));
 }
 function removeId(id) { items.delete(id); render(); }
 function clearList() { items.clear(); render(); show($('msg'), '', ''); }
@@ -305,17 +323,27 @@ function scanPhoto(input) {
   }).catch(e => { beep(false); show($('msg'), 'Could not read the photo (' + e + ').', 'err'); });
 }
 
+function markBlocked(list) {
+  list.forEach(b => { const i = items.get(b.id); items.set(b.id, Object.assign({ id: b.id, found: true }, i || {}, { blocked: b.why, loading: false })); });
+  render(); beep(false); $('saveBtn').disabled = false;
+  show($('msg'), 'Nothing saved. ' + list.length + ' piece(s) are out of order:\n' + list.map(b => b.id + ' – ' + b.why).join('\n'), 'err');
+}
+
 function save() {
   const a = current();
   const dest = a.dest.length ? $('dest').value : a.to;
   if (!dest) { show($('msg'), 'Choose where the pieces go first.', 'err'); return; }
   const reason = a.reasons.length ? $('reason').value : '';
   if (a.reasonRequired && !reason) { show($('msg'), 'Choose a reason first.', 'err'); return; }
+  const bad = [...items.values()].filter(i => !i.loading && (!i.found || i.blocked));
+  if (bad.length) { beep(false); show($('msg'), 'Nothing saved. ' + bad.length + ' piece(s) in red cannot go through this step. Tap "Remove red pieces" (or ✕) and save again.', 'err'); return; }
+  if ([...items.values()].some(i => i.loading)) { show($('msg'), 'Still checking pieces – wait a second and tap Save again.', 'err'); return; }
   const hidden = [...items.values()].filter(i => i.hidden).length;
   const ids = [...items.values()].filter(i => !i.loading).map(i => i.id);
   $('saveBtn').disabled = true; show($('msg'), 'Saving ' + ids.length + '…', 'ok');
   call('save', { data: { action: a.key, dest: dest, reason: reason, detail: $('detail').value.trim(),
                          by: NAME, note: $('note').value, ids: ids } }).then(r => {
+    if (r.blocked && r.blocked.length) { markBlocked(r.blocked); return; }
     let t = 'Saved ' + r.saved + ' piece(s) → ' + r.to + ' (' + r.status + ') at ' + r.when + '.';
     if (hidden) t += '\n' + hidden + ' of them were not at your location before.';
     if (r.unknown.length) t += '\nNot saved (unknown): ' + r.unknown.join(', ');
