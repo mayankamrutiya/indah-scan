@@ -67,6 +67,12 @@
   table.st tr.tot td { background:var(--cream); font-weight:bold; border-top:2px solid var(--gold); }
   .why { color:var(--red); } .when { color:#999; }
   .hint { color:#888; font-size:12px; margin-top:8px; }
+  .wide { overflow-x:auto; -webkit-overflow-scrolling:touch; margin-top:10px; }
+  table.cmb { font-size:12px; white-space:nowrap; }
+  table.cmb th, table.cmb td { padding:6px 3px; }
+  table.cmb th.n, table.cmb td.n { width:auto; min-width:30px; }
+  table.cmb td.nm { white-space:normal; min-width:96px; }
+  table.cmb .z { color:#ccc; }
 </style>
 </head>
 <body>
@@ -182,8 +188,8 @@ function signIn() {
   show($('loginMsg'), 'Checking…', 'ok');
   call('setup').then(setup => {
     store('indah_name', NAME); store('indah_pin', PIN);
-    ACTIONS = setup.actions;
-    $('action').innerHTML = ACTIONS.map(a => '<option value="' + a.key + '">' + esc(a.label) + '</option>').join('');
+    ACTIONS = setup.actions; TEAMS_LIST = setup.teams || [];
+    $('action').innerHTML = actionOptions(ACTIONS);
     const la = load('indah_action');
     if (la && ACTIONS.some(a => a.key === la)) $('action').value = la;
     actionChanged(true);
@@ -227,12 +233,75 @@ function loadStock() {
 }
 
 // ----- My stock: one line per stock type at each place; tap opens it as its own page -----
-let STOCK = null;
+let STOCK = null, TEAMS_LIST = [], STOCK_VIEW = 'all', COMBO_ST = 'In stock';
 const USE_HISTORY = !(window.google && google.script);      // the Google page runs in a frame: use the Back button only
+// Admin sees the steps grouped by team
+function actionOptions(list) {
+  let html = '', grp = null;
+  list.forEach(a => {
+    if (a.group !== grp) { if (grp) html += '</optgroup>'; grp = a.group; if (grp) html += '<optgroup label="' + esc(grp) + '">'; }
+    html += '<option value="' + a.key + '">' + esc(a.label) + '</option>';
+  });
+  return html + (grp ? '</optgroup>' : '');
+}
+function stockPicker() {
+  const o = [['all', 'All places']].concat(TEAMS_LIST.map(t => [t.key, t.name]),
+    [['other', 'Other (POC, online customers, missing)'], ['combined', 'Combined table – all inventories']]);
+  return '<label>Show</label><select onchange="STOCK_VIEW=this.value;renderStock(STOCK)">' +
+    o.map(x => '<option value="' + x[0] + '"' + (x[0] === STOCK_VIEW ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select>';
+}
+// Admin: one row per design + colour, one column per team (its stock place + its shops)
+function combinedHtml(d) {
+  const cols = TEAMS_LIST.map(t => [t.key, t.col || t.name]);
+  const rows = {}; let other = 0;
+  d.locations.forEach(L => L.statuses.forEach(S => {
+    if (COMBO_ST === 'all' ? false : S.status !== COMBO_ST) return;
+    S.items.forEach(i => {
+      const k = i.type + '|' + i.name + '|' + i.sku + '|' + i.colour;
+      const r = rows[k] = rows[k] || { type: i.type, name: i.name, sku: i.sku, colour: i.colour, c: {}, t: 0 };
+      const col = L.team || 'other'; if (!L.team) other++;
+      r.c[col] = (r.c[col] || 0) + 1; r.t++;
+    });
+  }));
+  if (other) cols.push(['other', 'Other']);
+  const st = [['In stock', 'Current stock'], ['In transit', 'In transit'], ['Ordered (in production)', 'Ordered (in production)'], ['all', 'Everything not sold']];
+  let html = '<label>Stock type</label><select onchange="COMBO_ST=this.value;renderStock(STOCK)">' +
+    st.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === COMBO_ST ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select>';
+  const list = Object.values(rows);
+  if (!list.length) return html + '<div class="msg ok">Nothing in this stock type.</div>';
+  const types = [...new Set(list.map(r => r.type))].sort((a, b) => a === 'OTHER' ? 1 : b === 'OTHER' ? -1 : a.localeCompare(b));
+  html += '<div class="wide"><table class="st cmb"><tr><th class="n">#</th><th>Name / code</th><th class="n">G/S</th>' +
+    cols.map(c => '<th class="n">' + esc(c[1]) + '</th>').join('') + '<th class="n">Total</th></tr>';
+  const tot = {}; let all = 0;
+  const cell = v => '<td class="n' + (v ? '' : ' z') + '">' + (v || '·') + '</td>';
+  types.forEach(t => {
+    const rs = list.filter(r => r.type === t).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+      a.sku.localeCompare(b.sku) || a.colour.localeCompare(b.colour));
+    const sub = {}; let subT = 0;
+    rs.forEach(r => { cols.forEach(c => sub[c[0]] = (sub[c[0]] || 0) + (r.c[c[0]] || 0)); subT += r.t; });
+    html += '<tr class="th"><td></td><td colspan="2">' + esc(t) + '</td>' + cols.map(c => '<td class="n">' + (sub[c[0]] || 0) + '</td>').join('') +
+      '<td class="n">' + subT + '</td></tr>';
+    let n = 0, last = '';
+    rs.forEach(r => {
+      const same = (r.name + r.sku) === last; last = r.name + r.sku; if (!same) n++;
+      html += '<tr><td class="n">' + (same ? '' : n) + '</td><td class="nm">' + (same ? '' : esc(r.name) + '<br><span class="when">' + esc(r.sku) + '</span>') +
+        '</td><td class="n">' + (/silver/i.test(r.colour) ? 'S' : 'G') + '</td>' + cols.map(c => cell(r.c[c[0]])).join('') + '<td class="n"><b>' + r.t + '</b></td></tr>';
+      cols.forEach(c => tot[c[0]] = (tot[c[0]] || 0) + (r.c[c[0]] || 0)); all += r.t;
+    });
+  });
+  html += '<tr class="tot"><td></td><td colspan="2">TOTAL</td>' + cols.map(c => '<td class="n">' + (tot[c[0]] || 0) + '</td>').join('') +
+    '<td class="n">' + all + '</td></tr></table></div><div class="hint">Each team column = its stock place plus its shops. Swipe the table sideways if it is cut off.</div>';
+  return html;
+}
 function renderStock(d) {
   STOCK = d;
-  if (!d.locations.length) { $('stock').innerHTML = '<div class="msg ok">No stock at your locations yet.</div>'; return; }
-  $('stock').innerHTML = d.locations.map((L, li) => '<div class="loc"><h3><span>' + esc(L.location) + '</span><span>' + L.total + ' pcs</span></h3>' +
+  const admin = d.role === 'admin';
+  const head = admin ? stockPicker() : '';
+  if (admin && STOCK_VIEW === 'combined') { $('stock').innerHTML = head + combinedHtml(d); return; }
+  const shown = d.locations.map((L, li) => [L, li]).filter(x => !admin || STOCK_VIEW === 'all' ||
+    (STOCK_VIEW === 'other' ? !x[0].team : x[0].team === STOCK_VIEW));
+  if (!shown.length) { $('stock').innerHTML = head + '<div class="msg ok">No stock here yet.</div>'; return; }
+  $('stock').innerHTML = head + shown.map(([L, li]) => '<div class="loc"><h3><span>' + esc(L.location) + '</span><span>' + L.total + ' pcs</span></h3>' +
     L.statuses.map((S, si) => '<button class="tile' + (S.problem ? ' prob' : '') + '" onclick="openStock(' + li + ',' + si + ')"><span>' +
       esc(S.label || S.status) + '</span><span><b>' + S.count + '</b><span class="arr">›</span></span></button>').join('') + '</div>').join('');
 }
