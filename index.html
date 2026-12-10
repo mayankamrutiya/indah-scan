@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>INDAH Scan</title>
 <link rel="icon" href="data:,">
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="lib/html5-qrcode.min.js"></script>
+<script src="lib/jsQR.js"></script>
 <style>
   :root { --gold:#B88F33; --ink:#222; --line:#e3ddd0; --cream:#faf6ec; --red:#b3261e; --green:#2e7d32; }
   * { box-sizing:border-box; }
@@ -80,10 +80,8 @@
 <main>
   <!-- Sign in -->
   <section id="login">
-    <label>Your name</label>
-    <input id="name" type="text" placeholder="e.g. Nyoman">
-    <label>Team PIN</label>
-    <input id="pin" type="password" placeholder="Team PIN">
+    <label>Your personal PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" onkeydown="if(event.key==='Enter'){signIn();}">
     <div style="margin-top:14px"><button class="primary" style="width:100%" onclick="signIn()">Start</button></div>
     <div id="loginMsg"></div>
   </section>
@@ -183,11 +181,11 @@ function beep(ok) {
 }
 
 function signIn() {
-  NAME = $('name').value.trim(); PIN = $('pin').value.trim();
-  if (!NAME) { show($('loginMsg'), 'Please enter your name.', 'err'); return; }
+  PIN = $('pin').value.trim();
+  if (!PIN) { show($('loginMsg'), 'Enter your PIN.', 'err'); return; }
   show($('loginMsg'), 'Checking…', 'ok');
   call('setup').then(setup => {
-    store('indah_name', NAME); store('indah_pin', PIN);
+    NAME = setup.name; store('indah_pin', PIN); loadPieces();
     ACTIONS = setup.actions; TEAMS_LIST = setup.teams || [];
     $('action').innerHTML = actionOptions(ACTIONS);
     const la = load('indah_action');
@@ -247,7 +245,8 @@ function actionOptions(list) {
 function stockPicker() {
   const o = [['all', 'All places']].concat(TEAMS_LIST.map(t => [t.key, t.name]),
     [['other', 'Other (POC, online customers, missing)'], ['combined', 'Combined table – all inventories']]);
-  return '<label>Show</label><select onchange="STOCK_VIEW=this.value;renderStock(STOCK)">' +
+  return '<button style="width:100%;margin-top:8px" onclick="refreshTabs(this)">Update Google Sheet tabs now</button>' +
+    '<label>Show</label><select onchange="STOCK_VIEW=this.value;renderStock(STOCK)">' +
     o.map(x => '<option value="' + x[0] + '"' + (x[0] === STOCK_VIEW ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select>';
 }
 // Admin: one row per design + colour, one column per team (its stock place + its shops)
@@ -293,6 +292,12 @@ function combinedHtml(d) {
     '<td class="n">' + all + '</td></tr></table></div><div class="hint">Each team column = its stock place plus its shops. Swipe the table sideways if it is cut off.</div>';
   return html;
 }
+function refreshTabs(btn) {
+  btn.disabled = true; btn.textContent = 'Updating…';
+  call('refreshTabs').then(r => { btn.disabled = false; btn.textContent = 'Sheet tabs updated ' + r.when; })
+    .catch(e => { btn.disabled = false; btn.textContent = 'Update Google Sheet tabs now'; alertMsg(e.message); });
+}
+function alertMsg(t) { $('stock').insertAdjacentHTML('afterbegin', '<div class="msg err">' + esc(t) + '</div>'); }
 function renderStock(d) {
   STOCK = d;
   const admin = d.role === 'admin';
@@ -390,10 +395,33 @@ function addId(raw, quiet, fromCam) {
   lookupOne(id, quiet);
 }
 function lookupOne(id, quiet) {
+  const c = CACHE.get(id);
+  if (c) { gotInfo(id, localInfo(c), quiet); return; }
   call('lookup', { id: id, action: $('action').value, dest: curDest() }).then(info => gotInfo(id, info, quiet))
     .catch(e => { items.set(id, { id: id, found: false, error: e.message }); beep(false); render(); });
 }
 
+// Pieces this team may see, loaded at sign-in and after each save: scans are checked here without waiting for the internet
+const CACHE = new Map();
+function loadPieces() {
+  call('pieces').then(fillCache).catch(() => {});
+}
+function fillCache(d) {
+  CACHE.clear();
+  (d.pieces || []).forEach(p => CACHE.set(p[0], { id: p[0], found: true, sku: p[1], colour: p[2], design: p[3], location: p[4], status: p[5] }));
+  recheck();
+}
+// Same step-order check as the server (the server checks again when saving)
+function localInfo(c) {
+  const a = current(), info = Object.assign({}, c), to = a ? (a.to || curDest()) : '';
+  if (a && (a.from || a.fromDest)) {
+    let ok = true;
+    if (a.from) ok = a.from.some(x => x[0].indexOf(c.location) >= 0 && x[1].indexOf(c.status) >= 0);
+    if (a.fromDest) ok = c.location === to && a.fromDest.indexOf(c.status) >= 0;
+    if (!ok) info.blocked = 'Not allowed: now "' + c.status + '" at ' + c.location + ' – ' + a.need;
+  }
+  return info;
+}
 function curDest() { const a = current(); return a && a.dest.length ? $('dest').value : (a ? a.to : ''); }
 function gotInfo(id, info, quiet) {
   if (!items.has(id)) return;                       // removed while looking up
@@ -485,16 +513,15 @@ function save() {
     if (hidden) t += '\n' + hidden + ' of them were not at your location before.';
     if (r.unknown.length) t += '\nNot saved (unknown): ' + r.unknown.join(', ');
     if (r.notScanned && r.notScanned.length) t += '\n\nExpected here but NOT scanned (' + r.notScanned.length + '):\n' + r.notScanned.join('\n');
-    items.clear(); render(); $('note').value = ''; $('detail').value = '';
+    items.clear(); render(); $('note').value = ''; $('detail').value = ''; loadPieces();
     show($('msg'), t, r.unknown.length ? 'err' : 'ok');
   }).catch(e => { $('saveBtn').disabled = false; show($('msg'), e.message, 'err'); });
 }
 
 // read ?id= from the link, then auto sign-in on this phone
 function start() {
-  const n = load('indah_name'), p = load('indah_pin');
-  if (n) $('name').value = n;
-  if (n && p) { $('pin').value = p; signIn(); }
+  const p = load('indah_pin');
+  if (p) { $('pin').value = p; signIn(); }
 }
 LINK_ID = new URLSearchParams(location.search).get('id') || '';
 start();
