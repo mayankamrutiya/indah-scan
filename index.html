@@ -51,6 +51,22 @@
   .itm { padding:5px 0; border-bottom:1px dotted var(--line); font-size:13px; }
   .itm:last-child { border-bottom:0; }
   .itm .why { color:var(--red); }
+  .tile { display:flex; justify-content:space-between; align-items:center; width:100%; border:0; border-top:1px solid var(--line);
+          border-radius:0; background:#fff; color:var(--ink); padding:12px; font-size:15px; font-weight:normal; text-align:left; }
+  .tile b { font-size:16px; } .tile .arr { color:var(--gold); font-size:20px; margin-left:8px; }
+  .tile.prob span:first-child { color:var(--red); font-weight:bold; }
+  .dh { margin:12px 0 8px; font-size:15px; display:flex; justify-content:space-between; gap:8px; }
+  .dh small { display:block; color:#666; font-size:12px; }
+  table.st { width:100%; border-collapse:collapse; font-size:13px; }
+  table.st th { background:var(--gold); color:#fff; padding:7px 5px; text-align:left; font-weight:bold; }
+  table.st td { padding:7px 5px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.st th.n, table.st td.n { text-align:center; width:44px; }
+  table.st tr.th td { background:var(--cream); color:var(--gold); font-weight:bold; letter-spacing:.3px; }
+  table.st tr.r { cursor:pointer; }
+  table.st tr.pcs td { border-bottom:1px solid var(--line); color:#666; font-size:12px; padding-top:0; }
+  table.st tr.tot td { background:var(--cream); font-weight:bold; border-top:2px solid var(--gold); }
+  .why { color:var(--red); } .when { color:#999; }
+  .hint { color:#888; font-size:12px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -74,8 +90,14 @@
       <button id="tabStock" onclick="tab('stock')">My stock</button>
     </div>
     <div id="stockView" class="hidden">
-      <button style="width:100%" onclick="loadStock()">Refresh</button>
-      <div id="stock"></div>
+      <div id="stockList">
+        <button style="width:100%" onclick="loadStock()">Refresh</button>
+        <div id="stock"></div>
+      </div>
+      <div id="stockDetail" class="hidden">
+        <button style="width:100%" onclick="stockBack()">‹ Back to my stock</button>
+        <div id="detail"></div>
+      </div>
     </div>
     <div id="scanView">
 
@@ -199,19 +221,65 @@ function tab(t) {
 }
 
 function loadStock() {
+  closeStock();
   $('stock').innerHTML = '<div class="msg ok">Loading…</div>';
-  call('stock').then(d => {
-    if (!d.locations.length) { $('stock').innerHTML = '<div class="msg ok">No stock at your locations yet.</div>'; return; }
-    $('stock').innerHTML = d.locations.map(L => '<div class="loc"><h3><span>' + esc(L.location) + '</span><span>' + L.total + ' pcs</span></h3>' +
-      L.statuses.map(S => '<details' + (S.problem ? ' class="prob" open' : '') + '><summary>' + esc(S.status) + ' – ' + S.count + '</summary>' +
-        (S.problem
-          ? S.items.map(i => '<div class="itm"><b>' + esc(i.id) + '</b> ' + esc(i.sku + ' ' + i.colour + ' · ' + i.design) +
-              (i.reason ? '<br><span class="why">' + esc(i.reason) + '</span>' : '') + (i.when ? ' <span style="color:#888">· ' + esc(i.when) + '</span>' : '') + '</div>').join('')
-          : S.groups.map(g => '<div class="itm"><b>' + esc(g.key) + '</b> · ' + esc(g.design) + ' × ' + g.ids.length +
-              '<br><span style="color:#888">' + esc(g.ids.join(', ')) + '</span></div>').join('')) +
-        '</details>').join('') + '</div>').join('');
-  }).catch(e => { $('stock').innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
+  call('stock').then(renderStock).catch(e => { $('stock').innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; });
 }
+
+// ----- My stock: one line per stock type at each place; tap opens it as its own page -----
+let STOCK = null;
+const USE_HISTORY = !(window.google && google.script);      // the Google page runs in a frame: use the Back button only
+function renderStock(d) {
+  STOCK = d;
+  if (!d.locations.length) { $('stock').innerHTML = '<div class="msg ok">No stock at your locations yet.</div>'; return; }
+  $('stock').innerHTML = d.locations.map((L, li) => '<div class="loc"><h3><span>' + esc(L.location) + '</span><span>' + L.total + ' pcs</span></h3>' +
+    L.statuses.map((S, si) => '<button class="tile' + (S.problem ? ' prob' : '') + '" onclick="openStock(' + li + ',' + si + ')"><span>' +
+      esc(S.label || S.status) + '</span><span><b>' + S.count + '</b><span class="arr">›</span></span></button>').join('') + '</div>').join('');
+}
+function openStock(li, si, fromHistory) {
+  const L = STOCK.locations[li], S = L.statuses[si];
+  const types = {};
+  S.items.forEach(i => {
+    const t = types[i.type] = types[i.type] || {};
+    const k = i.name + '|' + i.sku;
+    const r = t[k] = t[k] || { name: i.name, sku: i.sku, g: 0, s: 0, pcs: [] };
+    if (/silver/i.test(i.colour)) r.s++; else r.g++;
+    r.pcs.push(i);
+  });
+  const tnames = Object.keys(types).sort((a, b) => a === 'OTHER' ? 1 : b === 'OTHER' ? -1 : a.localeCompare(b));
+  let html = '<div class="dh"><div><b>' + esc(S.label || S.status) + '</b><small>' + esc(L.location) + '</small></div><b>' + S.count + ' pcs</b></div>' +
+    '<table class="st"><tr><th class="n">#</th><th>Name</th><th>Code</th><th class="n">Gold</th><th class="n">Silver</th></tr>';
+  let G = 0, SV = 0, rid = 0;
+  tnames.forEach(t => {
+    const rows = Object.values(types[t]).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.sku.localeCompare(b.sku));
+    const tg = rows.reduce((x, r) => x + r.g, 0), ts = rows.reduce((x, r) => x + r.s, 0);
+    html += '<tr class="th"><td></td><td colspan="2">' + esc(t) + '</td><td class="n">' + tg + '</td><td class="n">' + ts + '</td></tr>';
+    rows.forEach((r, n) => {
+      rid++;
+      const pcs = r.pcs.slice().sort((a, b) => a.id < b.id ? -1 : 1).map(p => esc(p.id) + ' ' + esc(p.colour) +
+        (S.problem && p.reason ? ' – <span class="why">' + esc(p.reason) + '</span>' : '') +
+        (S.problem && p.when ? ' <span class="when">· ' + esc(p.when) + '</span>' : '')).join('<br>');
+      html += '<tr class="r" onclick="togglePcs(' + rid + ')"><td class="n">' + (n + 1) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.sku) +
+        '</td><td class="n">' + (r.g || '–') + '</td><td class="n">' + (r.s || '–') + '</td></tr>' +
+        '<tr id="pcs' + rid + '" class="pcs' + (S.problem ? '' : ' hidden') + '"><td></td><td colspan="4">' + pcs + '</td></tr>';
+    });
+    G += tg; SV += ts;
+  });
+  html += '<tr class="tot"><td></td><td colspan="2">TOTAL</td><td class="n">' + G + '</td><td class="n">' + SV + '</td></tr></table>' +
+    '<div class="hint">' + (S.problem ? 'Each piece is listed with its reason.' : 'Tap a line to see its piece numbers.') + '</div>';
+  $('detail').innerHTML = html;
+  $('stockList').classList.add('hidden'); $('stockDetail').classList.remove('hidden');
+  window.scrollTo(0, 0);
+  if (USE_HISTORY && !fromHistory) try { history.pushState({ stock: [li, si] }, ''); } catch (e) {}
+}
+function togglePcs(n) { const r = $('pcs' + n); if (r) r.classList.toggle('hidden'); }
+function closeStock() { $('stockDetail').classList.add('hidden'); $('stockList').classList.remove('hidden'); }
+function stockBack() {
+  if (USE_HISTORY && history.state && history.state.stock) history.back(); else closeStock();
+}
+window.addEventListener('popstate', e => {
+  if (e.state && e.state.stock && STOCK) openStock(e.state.stock[0], e.state.stock[1], true); else closeStock();
+});
 
 function current() { return ACTIONS.find(a => a.key === $('action').value) || ACTIONS[0]; }
 
