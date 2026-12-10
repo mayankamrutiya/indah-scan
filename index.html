@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#C8A868">
 <link rel="apple-touch-icon" href="https://indahcouture.com/cdn/shop/files/Untitled_design_1.png?v=1784555916&amp;width=240">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>INDAH Scan</title>
+<title>INDAH Couture · Stock</title>
 <link rel="icon" href="https://indahcouture.com/cdn/shop/files/Untitled_design_1.png?v=1784555916&amp;width=240">
 <script src="lib/html5-qrcode.min.js"></script>
 <script src="lib/jsQR.js"></script>
@@ -99,12 +99,19 @@
   table.cmb td.nm { white-space:normal; min-width:96px; }
   table.cmb .z { color:#cfcfcf; }
   #rmBad { font-size:10px; letter-spacing:.8px; padding:6px 9px; }
+  .back { display:inline-block; font-size:11px; letter-spacing:1.6px; text-transform:uppercase; color:var(--grey); text-decoration:none; margin:4px 0 2px; }
+  .seg { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .seg:empty { display:none; }
+  .seg button { flex:1 1 0; min-width:30%; padding:10px 6px; letter-spacing:1px; font-size:11px; line-height:1.35; border-color:#D9D2C4; color:var(--ink); }
+  .seg button span { display:block; font-family:var(--serif); font-size:17px; font-weight:400; letter-spacing:0; margin-top:3px; }
+  .seg button.prob { color:var(--red); }
+  .seg button.on { background:var(--gold); border-color:var(--gold); color:#fff; }
   .card > b:first-child { font-family:var(--serif); font-weight:400; letter-spacing:1px; text-transform:uppercase; font-size:12px; }
 </style>
 </head>
 <body>
-<div class="topbar">INDAH Couture · Stock tracking</div>
-<header><img class="logo" src="https://indahcouture.com/cdn/shop/files/Untitled_design_1.png?v=1784555916&amp;width=240" alt="INDAH Couture" onerror="this.style.display='none'"><div class="brand">INDAH Scan</div><small id="sub">Barcode stock tracking</small></header>
+<div class="topbar">Stock tracking</div>
+<header><img class="logo" src="https://indahcouture.com/cdn/shop/files/Untitled_design_1.png?v=1784555916&amp;width=240" alt="INDAH Couture" onerror="this.style.display='none'"><div class="brand">INDAH Couture</div><small id="sub">Barcode stock tracking</small></header>
 <main>
   <!-- Sign in -->
   <section id="login">
@@ -129,7 +136,8 @@
         <div id="stock"></div>
       </div>
       <div id="stockDetail" class="hidden">
-        <button style="width:100%" onclick="stockBack()">‹ Back to my stock</button>
+        <a href="#" class="back" onclick="stockBack();return false">‹ All stock</a>
+        <div id="stockSwitch" class="seg"></div>
         <div id="detail"></div>
       </div>
     </div>
@@ -340,8 +348,10 @@ function renderStock(d) {
     L.statuses.map((S, si) => '<button class="tile' + (S.problem ? ' prob' : '') + '" onclick="openStock(' + li + ',' + si + ')"><span>' +
       esc(S.label || S.status) + '</span><span><b>' + S.count + '</b><span class="arr">›</span></span></button>').join('') + '</div>').join('');
 }
-function openStock(li, si, fromHistory) {
+function openStock(li, si, fromHistory, swap) {
   const L = STOCK.locations[li], S = L.statuses[si];
+  $('stockSwitch').innerHTML = L.statuses.length < 2 ? '' : L.statuses.map((T, ti) => '<button class="' + (ti === si ? 'on' : (T.problem ? 'prob' : '')) +
+    '" onclick="openStock(' + li + ',' + ti + ',false,true)">' + esc(T.label || T.status) + '<span>' + T.count + '</span></button>').join('');
   const types = {};
   S.items.forEach(i => {
     const t = types[i.type] = types[i.type] || {};
@@ -374,7 +384,7 @@ function openStock(li, si, fromHistory) {
   $('detail').innerHTML = html;
   $('stockList').classList.add('hidden'); $('stockDetail').classList.remove('hidden');
   window.scrollTo(0, 0);
-  if (USE_HISTORY && !fromHistory) try { history.pushState({ stock: [li, si] }, ''); } catch (e) {}
+  if (USE_HISTORY && !fromHistory) try { history[swap && history.state && history.state.stock ? 'replaceState' : 'pushState']({ stock: [li, si] }, ''); } catch (e) {}
 }
 function togglePcs(n) { const r = $('pcs' + n); if (r) r.classList.toggle('hidden'); }
 function closeStock() { $('stockDetail').classList.add('hidden'); $('stockList').classList.remove('hidden'); }
