@@ -138,7 +138,7 @@
       <div id="stockDetail" class="hidden">
         <a href="#" class="back" onclick="stockBack();return false">‹ All stock</a>
         <div id="stockSwitch" class="seg"></div>
-        <div id="detail"></div>
+        <div id="stockBody"></div>
       </div>
     </div>
     <div id="scanView">
@@ -381,7 +381,7 @@ function openStock(li, si, fromHistory, swap) {
   });
   html += '<tr class="tot"><td></td><td colspan="2">TOTAL</td><td class="n">' + G + '</td><td class="n">' + SV + '</td></tr></table>' +
     '<div class="hint">' + (S.problem ? 'Each piece is listed with its reason.' : 'Tap a line to see its piece numbers.') + '</div>';
-  $('detail').innerHTML = html;
+  $('stockBody').innerHTML = html;
   $('stockList').classList.add('hidden'); $('stockDetail').classList.remove('hidden');
   window.scrollTo(0, 0);
   if (USE_HISTORY && !fromHistory) try { history[swap && history.state && history.state.stock ? 'replaceState' : 'pushState']({ stock: [li, si] }, ''); } catch (e) {}
